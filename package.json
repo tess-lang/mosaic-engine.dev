@@ -1,0 +1,8 @@
+{
+  "name": "mosaic-engine-dev",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "markdown-it": "^14.1.0"
+  }
+}

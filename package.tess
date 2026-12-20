@@ -1,0 +1,8 @@
+{
+    .name = "mosaic-engine-dev"
+    .version = "0.4.0"
+    .src = "build"
+    .entry = "build/main.tess"
+    .build = "build/main.tess"
+    .target = "native"
+}

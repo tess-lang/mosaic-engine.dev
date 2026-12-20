@@ -1,0 +1,492 @@
+;;; Unified mosaic-engine.dev static site builder
+
+private OwnedStr = fun R: Region -> Type. /mem/ArrayList R U8
+
+private deinitOwnedList = fun list: ptr $Rl (/mem/ArrayList $R (OwnedStr R)) -> ()
+    with [/mem/ReadWrite Rl, /mem/ReadWrite R, /mem/Alloc R].
+        i = local USize 0
+        while i < list.len ().
+            p = list.getPtr i catch unreachable
+            p.deinit ()
+            i <- i + 1
+        list.deinit ()
+
+private replaceAll = fun R: Region, input: ptr $Rs slice U8, from_s: ptr $Rf slice U8, to_s: ptr $Rt slice U8 -> OwnedStr R
+    with [/mem/Read Rs, /mem/Read Rf, /mem/Read Rt, /mem/ReadWrite R, /mem/Alloc R, /ctrl/Err].
+        out = local (OwnedStr R).empty
+        when from_s.len == 0.
+            out.appendSlice input
+            return out
+        pos = local USize 0
+        while pos <= input.len.
+            if /str/indexOf input[pos ..< input.len] from_s is val rel.
+                out.appendSlice input[pos ..< (pos + rel)]
+                out.appendSlice to_s
+                pos <- pos + rel + from_s.len
+            else
+                out.appendSlice input[pos ..< input.len]
+                break
+        out
+
+private replaceInPlace = fun s: ptr $Rp (OwnedStr $R), from_s: ptr $Rf slice U8, to_s: ptr $Rt slice U8 -> ()
+    with [/mem/Read Rf, /mem/Read Rt, /mem/ReadWrite Rp, /mem/ReadWrite R, /mem/Alloc R, /ctrl/Err].
+        next = local replaceAll R (s.slice ()) from_s to_s
+        defer next.deinit ()
+        s.clear ()
+        s.appendSlice (next.slice ())
+
+private appendHtmlEscaped = fun out: ptr $Ro (OwnedStr $R), text: ptr $Rs slice U8 -> ()
+    with [/mem/ReadWrite Ro, /mem/Read Rs, /mem/ReadWrite R, /mem/Alloc R, /ctrl/Err].
+        i = local USize 0
+        while i < text.len.
+            b = text[i]
+            if b == U8 '&'. out.appendSlice "&amp;"
+            else if b == U8 '<'. out.appendSlice "&lt;"
+            else if b == U8 '>'. out.appendSlice "&gt;"
+            else out.append b
+            i <- i + 1
+
+private copyFileIfChanged = fun ctx: ptr $R (/build/BuildCtx R), src: ptr $Rs slice U8, dst: ptr $Rd slice U8 -> Bool
+    with [/mem/Read Rs, /mem/Read Rd, ...(/build/NativeBuildEffects R)].
+        data = /fs/readFile R src
+        defer when data.len > 0. /mem/free data
+        ctx.writeFileIfChanged dst data
+
+private ensureMarkdownDeps = fun ctx: ptr $R (/build/BuildCtx R) -> () with (/build/NativeBuildEffects R).
+    pkg_dir = local ctx.path "node_modules/markdown-it"
+    defer pkg_dir.deinit ()
+    when /fs/exists R (pkg_dir.slice ()). return
+    ctx.log "Installing mosaic-engine.dev Markdown renderer dependencies"
+    cmd = local (/process/Command R).init "npm"
+    defer cmd.deinit ()
+    cmd.setCwd (ctx.rootDir ())
+    lock_p = local ctx.path "package-lock.json"
+    defer lock_p.deinit ()
+    if /fs/exists R (lock_p.slice ()).
+        cmd.arg "ci"
+    else
+        cmd.arg "install"
+    cmd.arg "--no-audit"
+    cmd.arg "--no-fund"
+    ctx.runChecked @cmd "failed to install Node dependencies for mosaic-engine.dev"
+
+private runMarkdownRenderer = fun
+    ctx: ptr $R (/build/BuildCtx R)
+    toc_depth: USize
+    file1: ptr $Rp1 slice U8
+-> OwnedStr R with [/mem/Read Rp1, ...(/build/NativeBuildEffects R)].
+    ensureMarkdownDeps ctx
+    script = local ctx.path "build/render-markdown.mjs"
+    defer script.deinit ()
+    cmd = local (/process/Command R).init "node"
+    defer cmd.deinit ()
+    cmd.setCwd (ctx.rootDir ())
+    cmd.arg (script.slice ())
+    when toc_depth > 0.
+        cmd.arg "--toc-depth"
+        ntmp = local [U8 0] ** 32
+        nsl = (/str/formatUInt ntmp[0 ..< 32] (U64 toc_depth)) catch unreachable
+        cmd.arg nsl
+    cmd.arg file1
+    cap = local cmd.runCaptureExt ()
+    defer cap.deinit ()
+    when cap.exit_code != 0.
+        when cap.stderr.len > 0.
+            /io/stderr.writeAll cap.stderr
+        /ctrl/fail 'MarkdownFailed "build/render-markdown.mjs failed"
+    out = local (OwnedStr R).empty
+    out.appendSlice cap.stdout
+    out
+
+private resolveSiteDir = fun ctx: ptr $R (/build/BuildCtx R) -> OwnedStr R with (/build/NativeBuildEffects R).
+    default_site_dir = local ctx.outPath "site"
+    defer default_site_dir.deinit ()
+    ctx.optionOr "site-dir" (default_site_dir.slice ())
+
+private appendSiteHeadAndHeader = fun
+    ctx: ptr $R (/build/BuildCtx R)
+    out: ptr $Ro (OwnedStr R)
+    title: ptr $Rt slice U8
+    root: ptr $Rr slice U8
+    active_nav: ptr $Ra slice U8
+    extra_css: ptr $Rc slice U8
+    body_class: ptr $Rb slice U8
+-> () with [
+    /mem/ReadWrite Ro
+    /mem/Read Rt
+    /mem/Read Rr
+    /mem/Read Ra
+    /mem/Read Rc
+    /mem/Read Rb
+    ...(/build/NativeBuildEffects R)
+].
+    tpl_p = local ctx.path "web/header.html"
+    defer tpl_p.deinit ()
+    raw = /fs/readFile R (tpl_p.slice ())
+    defer when raw.len > 0. /mem/free raw
+
+    hdr = local (OwnedStr R).empty
+    defer hdr.deinit ()
+    hdr.appendSlice raw
+
+    extra_tag = local (OwnedStr R).empty
+    defer extra_tag.deinit ()
+    when extra_css.len > 0.
+        extra_tag.appendSlice "    <link rel=\"stylesheet\" href=\""
+        extra_tag.appendSlice root
+        extra_tag.appendSlice extra_css
+        extra_tag.appendSlice "\" />\n"
+
+    body_attr = local (OwnedStr R).empty
+    defer body_attr.deinit ()
+    when body_class.len > 0.
+        body_attr.appendSlice " class=\""
+        body_attr.appendSlice body_class
+        body_attr.appendSlice "\""
+
+    nav_guide = if /str/eql active_nav "guide". "nav-link active" else "nav-link"
+    nav_arch = if /str/eql active_nav "architecture". "nav-link active" else "nav-link"
+    nav_ren = if /str/eql active_nav "renderer". "nav-link active" else "nav-link"
+    nav_plug = if /str/eql active_nav "plugins". "nav-link active" else "nav-link"
+    nav_api = if /str/eql active_nav "api". "nav-link active" else "nav-link"
+
+    replaceInPlace @hdr "{{TITLE}}" title
+    replaceInPlace @hdr "{{EXTRA_CSS}}" (extra_tag.slice ())
+    replaceInPlace @hdr "{{BODY_CLASS}}" (body_attr.slice ())
+    replaceInPlace @hdr "{{ROOT}}" root
+    replaceInPlace @hdr "{{NAV_GUIDE}}" nav_guide
+    replaceInPlace @hdr "{{NAV_ARCH}}" nav_arch
+    replaceInPlace @hdr "{{NAV_RENDERER}}" nav_ren
+    replaceInPlace @hdr "{{NAV_PLUGINS}}" nav_plug
+    replaceInPlace @hdr "{{NAV_API}}" nav_api
+
+    out.appendSlice (hdr.slice ())
+
+private appendSiteFooter = fun ctx: ptr $R (/build/BuildCtx R), out: ptr $Ro (OwnedStr R), root: ptr $Rr slice U8 -> ()
+    with [/mem/ReadWrite Ro, /mem/Read Rr, ...(/build/NativeBuildEffects R)].
+        tpl_p = local ctx.path "web/footer.html"
+        defer tpl_p.deinit ()
+        raw = /fs/readFile R (tpl_p.slice ())
+        defer when raw.len > 0. /mem/free raw
+
+        ftr = local replaceAll R raw "{{ROOT}}" root
+        defer ftr.deinit ()
+        out.appendSlice (ftr.slice ())
+
+private rewriteMosaicDocLinks = fun html: ptr $Rp (OwnedStr $R) -> ()
+    with [/mem/ReadWrite Rp, /mem/ReadWrite R, /mem/Alloc R, /ctrl/Err].
+        replaceInPlace html "href=\"guide.md\"" "href=\"../guide/\""
+        replaceInPlace html "href=\"architecture.md\"" "href=\"../architecture/\""
+        replaceInPlace html "href=\"renderer.md\"" "href=\"../renderer/\""
+        replaceInPlace html "href=\"plugins-and-events.md\"" "href=\"../plugins/\""
+        replaceInPlace html "href=\"api/index.md\"" "href=\"../api/\""
+
+private rewriteApiMdLinks = fun html: ptr $Rp (OwnedStr $R), is_index: Bool -> ()
+    with [/mem/ReadWrite Rp, /mem/ReadWrite R, /mem/Alloc R, /ctrl/Err].
+        src = html.slice ()
+        out = local (OwnedStr R).empty
+        defer out.deinit ()
+        pos = local USize 0
+        while pos < src.len.
+            if /str/indexOf src[pos ..< src.len] "href=\"" is val rel.
+                href_start = pos + rel + 6
+                out.appendSlice src[pos ..< href_start]
+                if /str/indexOfByte src[href_start ..< src.len] (U8 '"') is val qrel.
+                    target = src[href_start ..< (href_start + qrel)]
+                    is_ext = (/str/startsWith target "http://"
+                        or /str/startsWith target "https://"
+                        or /str/startsWith target "mailto:"
+                        or /str/startsWith target "#")
+                    if is_ext.
+                        out.appendSlice target
+                    else do
+                        hash_pos = /str/indexOfByte target (U8 '#') orelse target.len
+                        path_part = target[0 ..< hash_pos]
+                        frag_part = target[hash_pos ..< target.len]
+                        if /str/endsWith path_part ".md".
+                            stem = path_part[0 ..< (path_part.len - 3)]
+                            if /str/eql stem "index".
+                                out.appendSlice (if is_index. "./" else "../")
+                            else do
+                                unless is_index. out.appendSlice "../"
+                                out.appendSlice stem
+                                out.append (U8 '/')
+                            out.appendSlice frag_part
+                        else
+                            out.appendSlice target
+                    out.append (U8 '"')
+                    pos <- href_start + qrel + 1
+                else
+                    out.appendSlice src[href_start ..< src.len]
+                    break
+            else
+                out.appendSlice src[pos ..< src.len]
+                break
+        html.clear ()
+        html.appendSlice (out.slice ())
+
+private renderLandingPage = fun ctx: ptr $R (/build/BuildCtx R), out_path: ptr R slice U8 -> ()
+    with (/build/NativeBuildEffects R).
+        src_p = local ctx.path "web/landing.md"
+        defer src_p.deinit ()
+        body_html = local runMarkdownRenderer ctx 0 (src_p.slice ())
+        defer body_html.deinit ()
+
+        out = local (OwnedStr R).empty
+        defer out.deinit ()
+        appendSiteHeadAndHeader ctx @out "Mosaic — Pure-Tess Bindless Vulkan 1.3 Engine" "./" "" "assets/site.css" ""
+        out.appendSlice "<div class=\"page-scroll\">\n"
+        out.appendSlice "<main class=\"home-main doc-content\">\n"
+        out.appendSlice (body_html.slice ())
+        out.appendSlice "</main>\n"
+        out.appendSlice "</div>\n"
+        appendSiteFooter ctx @out "./"
+        _ = ctx.writeFileIfChanged out_path (out.slice ())
+
+private renderDocPage = fun
+    ctx: ptr $R (/build/BuildCtx R)
+    out_path: ptr R slice U8
+    title: ptr 'Constant slice U8
+    active_nav: ptr 'Constant slice U8
+    toc_label: ptr 'Constant slice U8
+    md_rel_path: ptr 'Constant slice U8
+-> () with (/build/NativeBuildEffects R).
+    src_p = local ctx.path md_rel_path
+    defer src_p.deinit ()
+    raw_md = local runMarkdownRenderer ctx 3 (src_p.slice ())
+    defer raw_md.deinit ()
+    raw_sl = raw_md.slice ()
+    sep = /str/indexOfByte raw_sl (U8 0) orelse /ctrl/fail 'MarkdownFailed "missing TOC separator"
+
+    body_html = local (OwnedStr R).empty
+    defer body_html.deinit ()
+    body_html.appendSlice raw_sl[0 ..< sep]
+    rewriteMosaicDocLinks @body_html
+
+    toc_html = local (OwnedStr R).empty
+    defer toc_html.deinit ()
+    toc_html.appendSlice raw_sl[(sep + 1) ..< raw_sl.len]
+
+    out = local (OwnedStr R).empty
+    defer out.deinit ()
+    appendSiteHeadAndHeader ctx @out title "../" active_nav "assets/site.css" ""
+
+    out.appendSlice "<div class=\"page-scroll\">\n"
+    out.appendSlice "<div class=\"docs-shell\">\n"
+    out.appendSlice "    <div class=\"mobile-toc-bar\">\n"
+    out.appendSlice "        <button id=\"toc-toggle\" class=\"toc-toggle\" type=\"button\" aria-expanded=\"false\">Contents</button>\n"
+    out.appendSlice "    </div>\n"
+    out.appendSlice "    <aside id=\"docs-sidebar\" class=\"docs-sidebar\" aria-label=\"Table of contents\">\n"
+    out.appendSlice "        <div class=\"docs-sidebar-title\">"
+    out.appendSlice toc_label
+    out.appendSlice "</div>\n"
+    out.appendSlice (toc_html.slice ())
+    out.appendSlice "    </aside>\n"
+    out.appendSlice "    <main class=\"doc-content\">\n"
+    out.appendSlice (body_html.slice ())
+    out.appendSlice "    </main>\n"
+    out.appendSlice "</div>\n"
+    out.appendSlice "</div>\n"
+
+    appendSiteFooter ctx @out "../"
+    _ = ctx.writeFileIfChanged out_path (out.slice ())
+
+private renderApiPages = fun ctx: ptr $R (/build/BuildCtx R), site_dir: ptr $Rd slice U8 -> ()
+    with [/mem/Read Rd, ...(/build/NativeBuildEffects R)].
+        api_src_dir = local ctx.path "../docs/mosaic/api"
+        defer api_src_dir.deinit ()
+        unless /fs/exists R (api_src_dir.slice ()). return
+
+        api_out_dir = /fs/pathJoin R site_dir "api"
+        defer when api_out_dir.len > 0. /mem/free api_out_dir
+        /fs/mkdir R api_out_dir
+
+        md_files = local (/mem/ArrayList R (OwnedStr R)).empty
+        defer deinitOwnedList @md_files
+        ctx.collectFilesWithExt (api_src_dir.slice ()) ".md" @md_files
+
+        sl = md_files.slice ()
+        i = local USize 0
+        while i < sl.len.
+            fp = sl[i].slice ()
+            base = /fs/pathBasename fp
+            when /str/endsWith base ".md".
+                stem = base[0 ..< (base.len - 3)]
+                is_index = /str/eql stem "index"
+                toc_depth : USize = if is_index. 2 else 3
+                raw_md = local runMarkdownRenderer ctx toc_depth fp
+                defer raw_md.deinit ()
+                raw_sl = raw_md.slice ()
+                sep = /str/indexOfByte raw_sl (U8 0) orelse /ctrl/fail 'MarkdownFailed "missing TOC separator (api)"
+
+                body_html = local (OwnedStr R).empty
+                defer body_html.deinit ()
+                body_html.appendSlice raw_sl[0 ..< sep]
+                rewriteApiMdLinks @body_html is_index
+
+                toc_html = local (OwnedStr R).empty
+                defer toc_html.deinit ()
+                toc_html.appendSlice raw_sl[(sep + 1) ..< raw_sl.len]
+
+                title = local (OwnedStr R).empty
+                defer title.deinit ()
+                if is_index.
+                    title.appendSlice "API Reference · Mosaic"
+                else do
+                    title.appendSlice "/mosaic/"
+                    title.appendSlice stem
+                    title.appendSlice " · API · Mosaic"
+
+                root = if is_index. "../" else "../../"
+
+                out = local (OwnedStr R).empty
+                defer out.deinit ()
+                appendSiteHeadAndHeader ctx @out (title.slice ()) root "api" "assets/site.css" ""
+
+                out.appendSlice "<div class=\"page-scroll\">\n"
+                out.appendSlice "<div class=\"docs-shell\">\n"
+                out.appendSlice "    <div class=\"mobile-toc-bar\">\n"
+                out.appendSlice "        <button id=\"toc-toggle\" class=\"toc-toggle\" type=\"button\" aria-expanded=\"false\">Contents</button>\n"
+                out.appendSlice "    </div>\n"
+                out.appendSlice "    <aside id=\"docs-sidebar\" class=\"docs-sidebar\" aria-label=\"Table of contents\">\n"
+                out.appendSlice "        <div class=\"docs-sidebar-title\">"
+                if is_index.
+                    out.appendSlice "Mosaic API"
+                else do
+                    out.appendSlice "/mosaic/"
+                    out.appendSlice stem
+                out.appendSlice "</div>\n"
+                unless is_index.
+                    out.appendSlice "        <ul class=\"toc-list\" style=\"margin-bottom:0.75rem\"><li class=\"toc-item toc-h2\"><a href=\"../\">← All Mosaic Modules</a></li></ul>\n"
+                out.appendSlice (toc_html.slice ())
+                out.appendSlice "    </aside>\n"
+                out.appendSlice "    <main class=\"doc-content\">\n"
+                out.appendSlice (body_html.slice ())
+                out.appendSlice "    </main>\n"
+                out.appendSlice "</div>\n"
+                out.appendSlice "</div>\n"
+
+                appendSiteFooter ctx @out root
+
+                if is_index.
+                    out_p = /fs/pathJoin R api_out_dir "index.html"
+                    defer when out_p.len > 0. /mem/free out_p
+                    _ = ctx.writeFileIfChanged out_p (out.slice ())
+                else do
+                    sub_dir = /fs/pathJoin R api_out_dir stem
+                    defer when sub_dir.len > 0. /mem/free sub_dir
+                    /fs/mkdir R sub_dir
+                    out_p = /fs/pathJoin R sub_dir "index.html"
+                    defer when out_p.len > 0. /mem/free out_p
+                    _ = ctx.writeFileIfChanged out_p (out.slice ())
+            i <- i + 1
+
+private renderLicensePage = fun ctx: ptr $R (/build/BuildCtx R), site_dir: ptr $Rd slice U8 -> ()
+    with [/mem/Read Rd, ...(/build/NativeBuildEffects R)].
+        lic_dir = /fs/pathJoin R site_dir "license"
+        defer when lic_dir.len > 0. /mem/free lic_dir
+        /fs/mkdir R lic_dir
+
+        lic_p = local ctx.path "LICENSE"
+        defer lic_p.deinit ()
+        lic_text = /fs/readFile R (lic_p.slice ())
+        defer when lic_text.len > 0. /mem/free lic_text
+
+        out = local (OwnedStr R).empty
+        defer out.deinit ()
+        appendSiteHeadAndHeader ctx @out "License · Mosaic" "../" "" "assets/site.css" ""
+        out.appendSlice "<div class=\"page-scroll\">\n<main class=\"home-main doc-content\">\n"
+        out.appendSlice "<h1>Zlib License</h1>\n<pre class=\"doc-code\"><code>"
+        appendHtmlEscaped @out lic_text
+        out.appendSlice "</code></pre>\n</main>\n</div>\n"
+        appendSiteFooter ctx @out "../"
+
+        out_p = /fs/pathJoin R lic_dir "index.html"
+        defer when out_p.len > 0. /mem/free out_p
+        _ = ctx.writeFileIfChanged out_p (out.slice ())
+
+private buildSite = fun ctx: ptr $R (/build/BuildCtx R) -> () with (/build/NativeBuildEffects R).
+    site_dir = local resolveSiteDir ctx
+    defer site_dir.deinit ()
+    sd = site_dir.slice ()
+
+    assets_dir = /fs/pathJoin R sd "assets"
+    defer when assets_dir.len > 0. /mem/free assets_dir
+    guide_dir = /fs/pathJoin R sd "guide"
+    defer when guide_dir.len > 0. /mem/free guide_dir
+    arch_dir = /fs/pathJoin R sd "architecture"
+    defer when arch_dir.len > 0. /mem/free arch_dir
+    ren_dir = /fs/pathJoin R sd "renderer"
+    defer when ren_dir.len > 0. /mem/free ren_dir
+    plug_dir = /fs/pathJoin R sd "plugins"
+    defer when plug_dir.len > 0. /mem/free plug_dir
+
+    /fs/mkdir R sd
+    /fs/mkdir R assets_dir
+    /fs/mkdir R guide_dir
+    /fs/mkdir R arch_dir
+    /fs/mkdir R ren_dir
+    /fs/mkdir R plug_dir
+
+    ctx.log "Copying static assets -> mosaic-engine.dev/tess-out/site/assets/"
+    web_assets = local ["base.css", "site.css", "site.js", "highlight.js"]
+    ai = local USize 0
+    while ai < 4.
+        src_rel = local (OwnedStr R).empty
+        defer src_rel.deinit ()
+        src_rel.appendSlice "web/"
+        src_rel.appendSlice web_assets[ai]
+        sp = local ctx.path (src_rel.slice ())
+        defer sp.deinit ()
+        dp = /fs/pathJoin R assets_dir web_assets[ai]
+        defer when dp.len > 0. /mem/free dp
+        _ = copyFileIfChanged ctx (sp.slice ()) dp
+        ai <- ai + 1
+
+    fav_src = local ctx.path "web/favicon.ico"
+    defer fav_src.deinit ()
+    fav_dst = /fs/pathJoin R sd "favicon.ico"
+    defer when fav_dst.len > 0. /mem/free fav_dst
+    when /fs/exists R (fav_src.slice ()).
+        _ = copyFileIfChanged ctx (fav_src.slice ()) fav_dst
+
+    ctx.log "Rendering mosaic-engine.dev pages from docs/mosaic/"
+    idx_out = /fs/pathJoin R sd "index.html"
+    defer when idx_out.len > 0. /mem/free idx_out
+    renderLandingPage ctx idx_out
+
+    guide_out = /fs/pathJoin R guide_dir "index.html"
+    defer when guide_out.len > 0. /mem/free guide_out
+    renderDocPage ctx guide_out "Developer Guide · Mosaic" "guide" "Developer Guide" "../docs/mosaic/guide.md"
+
+    arch_out = /fs/pathJoin R arch_dir "index.html"
+    defer when arch_out.len > 0. /mem/free arch_out
+    renderDocPage ctx arch_out "Architecture & Allocator · Mosaic" "architecture" "Architecture" "../docs/mosaic/architecture.md"
+
+    ren_out = /fs/pathJoin R ren_dir "index.html"
+    defer when ren_out.len > 0. /mem/free ren_out
+    renderDocPage ctx ren_out "Bindless Renderer · Mosaic" "renderer" "Renderer & Shaders" "../docs/mosaic/renderer.md"
+
+    plug_out = /fs/pathJoin R plug_dir "index.html"
+    defer when plug_out.len > 0. /mem/free plug_out
+    renderDocPage ctx plug_out "Plugins & Events · Mosaic" "plugins" "Plugins & Events" "../docs/mosaic/plugins-and-events.md"
+
+    renderApiPages ctx sd
+    renderLicensePage ctx sd
+
+private runTests = fun ctx: ptr $R (/build/BuildCtx R) -> () with (/build/NativeBuildEffects R).
+    ctx.log "Running mosaic-engine.dev site smoke tests"
+    test_script = local ctx.path "test/site.test.mjs"
+    defer test_script.deinit ()
+    cmd = local (/process/Command R).init "node"
+    defer cmd.deinit ()
+    cmd.setCwd (ctx.rootDir ())
+    cmd.arg "--test"
+    cmd.arg (test_script.slice ())
+    ctx.runChecked @cmd "mosaic-engine.dev smoke tests failed"
+
+public build = fun b: ptr $R (/build/Builder R) -> () with (/build/NativeBuildEffects R).
+    s_site = b.addNamedTask "site" "Build static mosaic-engine.dev site into tess-out/site" buildSite
+    s_test = b.addNamedTask "test" "Build site and run HTML/link smoke tests" runTests
+    b.dependOn s_test s_site
+    _ = b.aliasStep "default" "Default step (builds static site)" s_site

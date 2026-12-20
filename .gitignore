@@ -1,0 +1,4 @@
+node_modules/
+tess-out/
+.tess-cache/
+.wrangler/
