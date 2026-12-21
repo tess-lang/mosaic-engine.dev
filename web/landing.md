@@ -1,8 +1,11 @@
-# ∵ Mosaic
+<div class="hero-heading">
+<img class="hero-logo" src="./logo.svg" width="38" height="38" alt="Mosaic control-point logo" />
+<h1>Mosaic</h1>
+</div>
 
-**A pure-Tess bindless Vulkan 1.3 + Wasmtime + ECS 2D/3D engine with zero C++ dependencies and 5-axis live hot reload.**
+**A bindless Vulkan 1.3, Wasmtime, and ECS game engine written in Tess with five-axis live hot reload.**
 
-Built at Layer 3 of the [Tess](https://tess-lang.dev) ecosystem on top of the freestanding `base/` library and portable Layer 2 [`grout/`](https://tess-lang.dev/docs/grout/) App Kit.
+Mosaic sits at Layer 3 of the [Tess](https://tess-lang.dev) ecosystem, building on the freestanding `base/` library and the portable Layer 2 [`grout/`](https://tess-lang.dev/docs/grout/) App Kit. Host code, inline SPIR-V shaders, declarative assets, and sandboxed Wasm32 mods are all authored in one language and share exact memory layouts.
 
 <div class="hero-actions">
 <a class="btn-primary" href="./guide/">Get Started</a>
@@ -11,20 +14,16 @@ Built at Layer 3 of the [Tess](https://tess-lang.dev) ecosystem on top of the fr
 <a class="btn-secondary" href="./api/">API Reference</a>
 </div>
 
----
-
 ## Key Capabilities
 
-- **Pure-Tess Vulkan 1.3 Sub-Allocator** — O(1) Two-Level Segregated Fit (`TlsfAllocator` + `VulkanAllocator`) with separate linear/optimal pools for `bufferImageGranularity`, BDA flag chaining, persistent host mapping, and dedicated large-block fallback—**zero C++ / VMA / `libstdc++`**.
-- **Bindless Vulkan 1.3 Renderer** — Single global descriptor set (`UPDATE_AFTER_BIND`), 64-bit Buffer Device Address (`DevicePtr T` / `DeviceBuf T`), dynamic rendering, compile-time reflection-checked inline `shader [/attr/target .spirv64].` pipelines (`HotPipeline PC`), `/grout/gfx` backend, and single-draw-call instanced `Renderer2D`.
-- **Unified Host & Guest Event System** — Identical Tess source compiles natively and to sandboxed Wasm32 across synchronous hierarchical entity cascades (`Ev/onWith`, `Ev/fireDown2`), world-level global handlers (`Ev/onGlobal`, `Ev/fireGlobal`), double-buffered cursor-tracked queued channels (`Ev/send`, `Ev/EventReader`), and automatic `EngineEvents` (`FrameBeginEvent`, `WindowResizeEvent`, `KeyEvent`, `ModReloadedEvent`, `AssetReloadedEvent`).
-- **5-Axis Live Hot Reload** — Edit and save declarative `.asset.tess` / `.tesspack` bundles, sandboxed Wasm32 mods (with `'Ecs` linear memory intact), inline SPIR-V shaders, disk-watched `.spv` shaders, and native `--emit=sharedlib` `.so` render passes without restarting.
-
----
+- **TLSF Vulkan 1.3 Sub-Allocator:** An O(1) Two-Level Segregated Fit allocator (`TlsfAllocator` and `VulkanAllocator`) with separate linear and optimal pools for `bufferImageGranularity`, Buffer Device Address chaining, persistent host mapping, and dedicated large-block fallback.
+- **Bindless Vulkan 1.3 Renderer:** A single global descriptor set (`UPDATE_AFTER_BIND`), 64-bit Buffer Device Address pointers (`DevicePtr T` and `DeviceBuf T`), dynamic rendering, compile-time reflection-checked inline `shader [/attr/target .spirv64].` pipelines (`HotPipeline PC`), a `/grout/gfx` backend, and single-draw-call instanced `Renderer2D`.
+- **Unified Host and Guest Events:** Identical Tess source compiles natively and to sandboxed Wasm32 across synchronous hierarchical entity cascades (`Ev/onWith`, `Ev/fireDown2`), world-level global handlers (`Ev/onGlobal`, `Ev/fireGlobal`), double-buffered cursor-tracked queued channels (`Ev/send`, `Ev/EventReader`), and automatic `EngineEvents` (`FrameBeginEvent`, `WindowResizeEvent`, `KeyEvent`, `ModReloadedEvent`, `AssetReloadedEvent`).
+- **Five-Axis Live Hot Reload:** Edit and save declarative `.asset.tess` / `.tesspack` bundles, sandboxed Wasm32 mods (keeping `'Ecs` linear memory intact), inline SPIR-V shaders, disk-watched `.spv` shaders, and native `--emit=sharedlib` `.so` render passes without restarting the engine.
 
 ## Dual-Target Behavior Mod Example
 
-The exact same Tess module compiles to both a capability-isolated Wasm32 mod and zero-overhead native host code—no manual bindings, no `shared` raw-ID hacks:
+The exact same Tess module compiles to both a capability-isolated Wasm32 mod and direct native host code. State handles are bound explicitly through `Ev/onWith` and passed into each typed event handler:
 
 ```tess noplay
 Ecs = /grout/ecs
@@ -48,14 +47,12 @@ public mod_wire = fun () -> () with [Ecs/GroutEcs, Ecs/GroutEvents, /mem/ReadWri
 public grout_dispatch_event = Ev/dispatch
 ```
 
----
-
 ## Explore the Documentation
 
 | Section | Focus |
 |---|---|
-| **[Developer Guide](./guide/)** | Prerequisites, `tess build` steps, package manifest setup, minimal host loop, and 5-axis hot-reload walkthrough. |
-| **[Architecture & Allocator](./architecture/)** | `Client` two-phase startup/teardown, Vulkan 1.3 requirements, pure-Tess TLSF `VulkanAllocator`, and shared `'Ecs` memory. |
+| **[Developer Guide](./guide/)** | Prerequisites, `tess build` steps, package manifest setup, minimal host loop, and five-axis hot-reload walkthrough. |
+| **[Architecture & Allocator](./architecture/)** | `Client` two-phase startup and teardown, Vulkan 1.3 requirements, TLSF `VulkanAllocator`, and shared `'Ecs` memory. |
 | **[Bindless Renderer & Shaders](./renderer/)** | Single descriptor set, BDA ring buffers, barrier deduplication, inline SPIR-V `HotPipeline`, `/grout/gfx`, `Renderer2D`, and `.so` passes. |
 | **[Plugins & Events](./plugins/)** | `PluginHost`, policy presets, `"mosaic.render"` ABI, synchronous/global/queued `/mosaic/events`, and built-in `EngineEvents`. |
 | **[API Reference](./api/)** | Generated item-by-item API documentation for all 9 public Mosaic subsystems (`tess doc`). |
