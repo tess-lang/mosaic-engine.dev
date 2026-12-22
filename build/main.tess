@@ -11,7 +11,7 @@ private deinitOwnedList = fun list: ptr $Rl (/mem/ArrayList $R (OwnedStr R)) -> 
             i <- i + 1
         list.deinit ()
 
-private replaceAll = fun R: Region, input: ptr $Rs slice U8, from_s: ptr $Rf slice U8, to_s: ptr $Rt slice U8 -> OwnedStr R
+private replaceAll = fun R: Region, input: str $Rs, from_s: str $Rf, to_s: str $Rt -> OwnedStr R
     with [/mem/Read Rs, /mem/Read Rf, /mem/Read Rt, /mem/ReadWrite R, /mem/Alloc R, /ctrl/Err].
         out = local (OwnedStr R).empty
         unwind defer out.deinit ()
@@ -29,14 +29,14 @@ private replaceAll = fun R: Region, input: ptr $Rs slice U8, from_s: ptr $Rf sli
                 break
         out
 
-private replaceInPlace = fun s: ptr $Rp (OwnedStr $R), from_s: ptr $Rf slice U8, to_s: ptr $Rt slice U8 -> ()
+private replaceInPlace = fun s: ptr $Rp (OwnedStr $R), from_s: str $Rf, to_s: str $Rt -> ()
     with [/mem/Read Rf, /mem/Read Rt, /mem/ReadWrite Rp, /mem/ReadWrite R, /mem/Alloc R, /ctrl/Err].
         next = local replaceAll R (s.slice ()) from_s to_s
         defer next.deinit ()
         s.clear ()
         s.appendSlice (next.slice ())
 
-private copyFileIfChanged = fun ctx: ptr $R (/build/BuildCtx R), src: ptr $Rs slice U8, dst: ptr $Rd slice U8 -> Bool
+private copyFileIfChanged = fun ctx: ptr $R (/build/BuildCtx R), src: str $Rs, dst: str $Rd -> Bool
     with [/mem/Read Rs, /mem/Read Rd, ...(/build/NativeBuildEffects R)].
         data = /fs/readFile R src
         defer when data.len > 0. /mem/free data
@@ -45,7 +45,7 @@ private copyFileIfChanged = fun ctx: ptr $R (/build/BuildCtx R), src: ptr $Rs sl
 private renderMarkdownFile = fun
     ctx: ptr $R (/build/BuildCtx R)
     toc_depth: USize
-    file_path: ptr $Rp slice U8
+    file_path: str $Rp
 -> /markdown/RenderedDoc R with [/mem/Read Rp, ...(/build/NativeBuildEffects R)].
     raw = /fs/readFile R file_path
     defer when raw.len > 0. /mem/free raw
@@ -68,11 +68,11 @@ private resolveSiteDir = fun ctx: ptr $R (/build/BuildCtx R) -> OwnedStr R with 
 private appendSiteHeadAndHeader = fun
     ctx: ptr $R (/build/BuildCtx R)
     out: ptr $Ro (OwnedStr R)
-    title: ptr $Rt slice U8
-    root: ptr $Rr slice U8
-    active_nav: ptr $Ra slice U8
-    extra_css: ptr $Rc slice U8
-    body_class: ptr $Rb slice U8
+    title: str $Rt
+    root: str $Rr
+    active_nav: str $Ra
+    extra_css: str $Rc
+    body_class: str $Rb
 -> () with [
     /mem/ReadWrite Ro
     /mem/Read Rt
@@ -124,7 +124,7 @@ private appendSiteHeadAndHeader = fun
 
     out.appendSlice (hdr.slice ())
 
-private appendSiteFooter = fun ctx: ptr $R (/build/BuildCtx R), out: ptr $Ro (OwnedStr R), root: ptr $Rr slice U8 -> ()
+private appendSiteFooter = fun ctx: ptr $R (/build/BuildCtx R), out: ptr $Ro (OwnedStr R), root: str $Rr -> ()
     with [/mem/ReadWrite Ro, /mem/Read Rr, ...(/build/NativeBuildEffects R)].
         tpl_p = local ctx.path "web/footer.html"
         defer tpl_p.deinit ()
@@ -187,7 +187,7 @@ private rewriteApiMdLinks = fun html: ptr $Rp (OwnedStr $R), is_index: Bool -> (
         html.clear ()
         html.appendSlice (out.slice ())
 
-private renderLandingPage = fun ctx: ptr $R (/build/BuildCtx R), out_path: ptr R slice U8 -> ()
+private renderLandingPage = fun ctx: ptr $R (/build/BuildCtx R), out_path: str R -> ()
     with (/build/NativeBuildEffects R).
         src_p = local ctx.path "web/landing.md"
         defer src_p.deinit ()
@@ -207,11 +207,11 @@ private renderLandingPage = fun ctx: ptr $R (/build/BuildCtx R), out_path: ptr R
 
 private renderDocPage = fun
     ctx: ptr $R (/build/BuildCtx R)
-    out_path: ptr R slice U8
-    title: ptr 'Constant slice U8
-    active_nav: ptr 'Constant slice U8
-    toc_label: ptr 'Constant slice U8
-    md_rel_path: ptr 'Constant slice U8
+    out_path: str R
+    title: str 'Constant
+    active_nav: str 'Constant
+    toc_label: str 'Constant
+    md_rel_path: str 'Constant
 -> () with (/build/NativeBuildEffects R).
     src_p = local ctx.path md_rel_path
     defer src_p.deinit ()
@@ -247,7 +247,7 @@ private renderDocPage = fun
     appendSiteFooter ctx @out "../"
     _ = ctx.writeFileIfChanged out_path (out.slice ())
 
-private renderApiPages = fun ctx: ptr $R (/build/BuildCtx R), site_dir: ptr $Rd slice U8 -> ()
+private renderApiPages = fun ctx: ptr $R (/build/BuildCtx R), site_dir: str $Rd -> ()
     with [/mem/Read Rd, ...(/build/NativeBuildEffects R)].
         api_src_dir = local ctx.path "../docs/mosaic/api"
         defer api_src_dir.deinit ()
@@ -331,7 +331,7 @@ private renderApiPages = fun ctx: ptr $R (/build/BuildCtx R), site_dir: ptr $Rd 
                     _ = ctx.writeFileIfChanged out_p (out.slice ())
             i <- i + 1
 
-private renderLicensePage = fun ctx: ptr $R (/build/BuildCtx R), site_dir: ptr $Rd slice U8 -> ()
+private renderLicensePage = fun ctx: ptr $R (/build/BuildCtx R), site_dir: str $Rd -> ()
     with [/mem/Read Rd, ...(/build/NativeBuildEffects R)].
         lic_dir = /fs/pathJoin R site_dir "license"
         defer when lic_dir.len > 0. /mem/free lic_dir
@@ -433,7 +433,7 @@ private buildSite = fun ctx: ptr $R (/build/BuildCtx R) -> () with (/build/Nativ
     renderApiPages ctx sd
     renderLicensePage ctx sd
 
-private pathDirname = fun p: ptr $Rp slice U8 -> ptr Rp slice U8 with [/mem/Read Rp].
+private pathDirname = fun p: str $Rp -> str Rp with [/mem/Read Rp].
     i = local p.len
     while i > 0.
         i <- i - 1
@@ -441,7 +441,7 @@ private pathDirname = fun p: ptr $Rp slice U8 -> ptr Rp slice U8 with [/mem/Read
             return p[0 ..< i]
     p[0 ..< 0]
 
-private resolveRelativePath = fun R: Region, base_dir: ptr $Rb slice U8, rel: ptr $Rr slice U8 -> OwnedStr R
+private resolveRelativePath = fun R: Region, base_dir: str $Rb, rel: str $Rr -> OwnedStr R
     with [/mem/Read Rb, /mem/Read Rr, /mem/ReadWrite R, /mem/Alloc R, /ctrl/Err].
         segs = local (/mem/ArrayList R (OwnedStr R)).empty
         defer deinitOwnedList @segs
@@ -495,7 +495,7 @@ private resolveRelativePath = fun R: Region, base_dir: ptr $Rb slice U8, rel: pt
             i <- i + 1
         out
 
-private htmlContainsId = fun html: ptr $Rh slice U8, frag: ptr $Rf slice U8 -> Bool
+private htmlContainsId = fun html: str $Rh, frag: str $Rf -> Bool
     with [/mem/Read Rh, /mem/Read Rf].
         pos = local USize 0
         while pos < html.len.
