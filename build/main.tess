@@ -43,7 +43,7 @@ private copyFileIfChanged = fun ctx: ptr $R (/build/BuildCtx R), src: str $Rs, d
         ctx.writeFileIfChanged dst data
 
 private renderMarkdownFile = fun
-    ctx: ptr $R (/build/BuildCtx R)
+    _ctx: ptr $R (/build/BuildCtx R)
     toc_depth: USize
     file_path: str $Rp
 -> /markdown/RenderedDoc R with [/mem/Read Rp, ...(/build/NativeBuildEffects R)].
@@ -196,7 +196,7 @@ private renderLandingPage = fun ctx: ptr $R (/build/BuildCtx R), out_path: str R
 
         out = local (OwnedStr R).empty
         defer out.deinit ()
-        appendSiteHeadAndHeader ctx @out "Mosaic — Bindless Vulkan 1.3 Engine in Tess" "./" "" "assets/site.css" ""
+        appendSiteHeadAndHeader ctx @out "Mosaic · Bindless Vulkan 1.3 Engine in Tess" "./" "" "assets/site.css" ""
         out.appendSlice "<div class=\"page-scroll\">\n"
         out.appendSlice "<main class=\"home-main doc-content\">\n"
         out.appendSlice ((@rendered.html).slice ())
@@ -379,7 +379,7 @@ private buildSite = fun ctx: ptr $R (/build/BuildCtx R) -> () with (/build/Nativ
     /fs/mkdir R plug_dir
 
     ctx.log "Copying static assets -> mosaic-engine.dev/tess-out/site/assets/"
-    web_assets = local ["base.css", "site.css", "site.js", "highlight.js", "logo.svg"]
+    web_assets = ["base.css", "site.css", "site.js", "highlight.js", "logo.svg"]
     ai = local USize 0
     while ai < 5.
         src_rel = local (OwnedStr R).empty
@@ -394,7 +394,7 @@ private buildSite = fun ctx: ptr $R (/build/BuildCtx R) -> () with (/build/Nativ
             _ = copyFileIfChanged ctx (sp.slice ()) dp
         ai <- ai + 1
 
-    root_icons = local ["favicon.ico", "favicon.svg", "logo.svg"]
+    root_icons = ["favicon.ico", "favicon.svg", "logo.svg"]
     ri = local USize 0
     while ri < 3.
         src_rel = local (OwnedStr R).empty
@@ -514,7 +514,7 @@ private runTests = fun ctx: ptr $R (/build/BuildCtx R) -> () with (/build/Native
     defer site_dir.deinit ()
     sd = site_dir.slice ()
 
-    required = local [
+    required = [
         "index.html"
         "guide/index.html"
         "architecture/index.html"
@@ -548,7 +548,7 @@ private runTests = fun ctx: ptr $R (/build/BuildCtx R) -> () with (/build/Native
             /ctrl/fail 'SiteTestFailed "empty required mosaic-engine.dev artifact"
         ri <- ri + 1
 
-    doc_pages = local ["guide/index.html", "architecture/index.html", "renderer/index.html", "plugins/index.html"]
+    doc_pages = ["guide/index.html", "architecture/index.html", "renderer/index.html", "plugins/index.html"]
     di = local USize 0
     while di < 4.
         full = /fs/pathJoin R sd doc_pages[di]
@@ -588,7 +588,7 @@ private runTests = fun ctx: ptr $R (/build/BuildCtx R) -> () with (/build/Native
         defer when html.len > 0. /mem/free html
         base_dir = pathDirname hp
 
-        attrs = local ["href=\"", "src=\""]
+        attrs = ["href=\"", "src=\""]
         ak = local USize 0
         while ak < 2.
             needle = attrs[ak]
@@ -658,8 +658,20 @@ private runTests = fun ctx: ptr $R (/build/BuildCtx R) -> () with (/build/Native
     /io/stdout.writeUInt (U64 (html_files.len ()))
     /io/stdout.writeAll " HTML pages validated)\n"
 
+private runLint = fun ctx: ptr $R (/build/BuildCtx R) -> () with (/build/NativeBuildEffects R).
+    ctx.log "Running Tess lint checks across mosaic-engine.dev/"
+    cmd = local ctx.tessCmd ()
+    defer cmd.deinit ()
+    cmd.arg "lint"
+    cmd.arg "-Werror"
+    ctx.addStdlibFlag @cmd
+    cmd.setCwd (ctx.rootDir ())
+    ctx.runChecked @cmd "mosaic-engine.dev lint check failed"
+
 public build = fun b: ptr $R (/build/Builder R) -> () with (/build/NativeBuildEffects R).
     s_site = b.addNamedTask "site" "Build static mosaic-engine.dev site into tess-out/site" buildSite
+    s_lint = b.addNamedTask "lint" "Verify zero Tess lint warnings across mosaic-engine.dev/" runLint
     s_test = b.addNamedTask "test" "Build site and run pure-Tess HTML/link smoke tests" runTests
     b.dependOn s_test s_site
+    b.dependOn s_test s_lint
     _ = b.aliasStep "default" "Default step (builds static site)" s_site

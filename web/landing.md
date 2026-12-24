@@ -7,13 +7,6 @@
 
 Mosaic sits at Layer 3 of the [Tess](https://tess-lang.dev) ecosystem, building on the freestanding `base/` library and the portable Layer 2 [`grout/`](https://tess-lang.dev/docs/grout/) App Kit. Host code, inline SPIR-V shaders, declarative assets, and sandboxed Wasm32 mods are all authored in one language and share exact memory layouts.
 
-<div class="hero-actions">
-<a class="btn-primary" href="./guide/">Get Started</a>
-<a class="btn-secondary" href="./architecture/">Architecture &amp; Allocator</a>
-<a class="btn-secondary" href="./plugins/">Plugins &amp; Events</a>
-<a class="btn-secondary" href="./api/">API Reference</a>
-</div>
-
 ## Key Capabilities
 
 - **TLSF Vulkan 1.3 Sub-Allocator:** An O(1) Two-Level Segregated Fit allocator (`TlsfAllocator` and `VulkanAllocator`) with separate linear and optimal pools for `bufferImageGranularity`, Buffer Device Address chaining, persistent host mapping, and dedicated large-block fallback.
